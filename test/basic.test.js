@@ -15,9 +15,19 @@ test("strips colors and progress", () => {
 
 test("tags levels", () => {
   for (const l of ["TypeError: x is not a function", "npm ERR! code 1", "FAIL src/a.test.js",
-    "error[E0425]: nope", "a.ts(1,1): error TS2322: nope"]) assert.equal(classify(l), "error", l);
+    "error[E0425]: nope", "a.ts(1,1): error TS2322: nope",
+    "'venv' is not recognized as an internal or external command,",
+    "python is not recognized as an internal or external command"]) assert.equal(classify(l), "error", l);
   assert.equal(classify("warning: unused"), "warn");
   assert.equal(classify("Tests: 0 failed, 5 passed"), "info");
+});
+
+test("converts forward slashes in program path to backslashes on windows", () => {
+  if (process.platform !== "win32") return; // windows-only behaviour
+  const forwardSlashNode = process.execPath.replaceAll("\\", "/");
+  const run = cli(["run", "--", forwardSlashNode, "-e", "console.log('ok')"]);
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /ok/);
 });
 
 test("keeps the exit code and answers MCP calls", () => {

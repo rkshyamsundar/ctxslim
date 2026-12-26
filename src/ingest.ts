@@ -18,7 +18,7 @@ export function clean(raw: string): string {
 export function classify(line: string): db.Level {
   const l = line.trimStart().toLowerCase();
   if (/^(error|npm err|fatal|fail |failed|traceback|✕|✗|●)/.test(l) ||
-      /error:|error\[|error ts| panicked at |\.\.\. failed$/.test(l)) return "error";
+      /error:|error\[|error ts| panicked at |\.\.\. failed$|not recognized as an internal or external command/.test(l)) return "error";
   if (/^(warn|npm warn)|warning:/.test(l)) return "warn";
   return "info";
 }
@@ -70,6 +70,9 @@ function quoteForCmd(arg: string): string {
 }
 
 export async function runCommand(args: string[]): Promise<number> {
+  // On Windows, convert forward slashes to backslashes in the program path
+  // (first argument only). cmd.exe does not resolve relative paths with '/'.
+  if (process.platform === "win32") args[0] = args[0].replaceAll("/", "\\");
   // On Windows, `npm` is a .cmd script and needs the shell.
   const child = process.platform === "win32"
     ? spawn(args.map(quoteForCmd).join(" "), { shell: true, stdio: ["inherit", "pipe", "pipe"] })
