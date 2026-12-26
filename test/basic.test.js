@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clean, classify } from "../dist/ingest.js";
@@ -272,4 +278,42 @@ test("a genuinely different vite error adds a new entry", () => {
   run("Main");
   const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
   assert.equal((content.match(/## /g) || []).length, 2);
+});
+
+test("Ctrl+C with no error lines must not create .ctx.errors.md", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-noc1-"));
+  // Exit 130 (SIGINT) but no error output.
+  cli(["run", "--", process.execPath, "-e", "process.exit(130)"], undefined, project);
+  assert.equal(existsSync(join(project, ".ctx.errors.md")), false);
+
+  // Exit 1 but no error lines — still nothing to log.
+  cli(["run", "--", process.execPath, "-e", "process.exit(1)"], undefined, project);
+  assert.equal(existsSync(join(project, ".ctx.errors.md")), false);
+});
+
+test("deleting .ctx.errors.md lets the same errors be logged again", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-noc2-"));
+  const run = () =>
+    cli(
+      ["run", "--", process.execPath, "-e", "console.error('Error: price mismatch');process.exit(1)"],
+      undefined,
+      project,
+    );
+
+  run();
+  const first = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((first.match(/## /g) || []).length, 1);
+
+  // Same run again without deleting — no duplicate.
+  run();
+  const second = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((second.match(/## /g) || []).length, 1);
+
+  // Delete the file — the same error should be logged again in the new file.
+  unlinkSync(join(project, ".ctx.errors.md"));
+  run();
+  const third = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  // The database signature alone must not block re-logging after deletion.
+  assert.equal((third.match(/## /g) || []).length, 1);
+  assert.match(third, /Error: price mismatch/);
 });

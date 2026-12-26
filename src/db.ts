@@ -231,13 +231,16 @@ function errorSig(errors: { no: number; text: string }[]): string {
 }
 
 // Returns true if this error signature hasn't been logged for the project yet,
-// and records the signature so a repeat won't log again.
+// and records the signature so a repeat won't log again. If the log file was
+// deleted, log again even if the database still has an old signature.
 export function shouldLogError(
   conn: DatabaseSync,
   project: string,
   errors: { no: number; text: string }[],
 ): boolean {
   const sig = errorSig(errors);
+  // The user deleted the file: log again regardless of what the database says.
+  if (!existsSync(errorLogPath(project))) return true;
   const row = conn
     .prepare("SELECT sig FROM error_log WHERE project = ?")
     .get(project) as { sig: string } | undefined;
@@ -266,8 +269,9 @@ export function appendErrorEntry(
   exitCode: number | null,
   errors: { no: number; text: string }[],
 ): void {
-  // Skip successful runs: no errors and a zero exit code.
-  if (errors.length === 0 && exitCode === 0) return;
+  // Skip runs with no error lines: nothing meaningful to log (covers Ctrl+C
+  // with exit 130/143 but no errors, and any non-zero exit without errors).
+  if (errors.length === 0) return;
   ignoreErrorLog(project);
   const conn = open();
   try {
