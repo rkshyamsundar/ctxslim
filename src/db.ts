@@ -10,6 +10,13 @@ export interface Line { no: number; level: Level; text: string }
 const KEEP_RUNS = 50;
 const MAX_SHOWN_CHARS = 300;
 
+// Node on Windows may report a negative process exit as an unsigned 32-bit
+// number (e.g. 4294963238 for -4058). Convert for display only; never change
+// the code returned to the shell.
+export function signed32(code: number): number {
+  return code > 2147483647 ? code - 4294967296 : code;
+}
+
 function dbPath(): string {
   if (process.env.CTXSLIM_DB) return process.env.CTXSLIM_DB;
   const dir = join(homedir(), ".ctxslim");
@@ -138,7 +145,7 @@ export function summary(db: DatabaseSync, runId: number): string {
       COUNT(*) FILTER (WHERE level = 'warn') AS warnings
     FROM lines WHERE run_id = ?`).get(runId) as any;
   const status = !run.finished ? "running or interrupted"
-    : run.exit_code === null ? "exit unknown (piped)" : `exit ${run.exit_code}`;
+    : run.exit_code === null ? "exit unknown (piped)" : `exit ${signed32(run.exit_code)}`;
   let out = `[ctxslim run ${runId}] ${run.command} (${status}) in ${run.cwd}\n` +
     `${counts.total} lines, ${counts.errors} error lines, ${counts.warnings} warning lines`;
 
@@ -252,7 +259,7 @@ export function appendErrorEntry(
       .replace(/T/, " ")
       .replace(/\..*/, "");
     const lines = [
-      `## ${now} — run ${runId} — exit ${exitCode === null ? "?" : exitCode}`,
+      `## ${now} — run ${runId} — exit ${exitCode === null ? "?" : signed32(exitCode)}`,
       `Command: \`${command}\``,
       "",
       ...errors.slice(0, 5).map((e) => `- ${e.text} (line ${e.no})`),

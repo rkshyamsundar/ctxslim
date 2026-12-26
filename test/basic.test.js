@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clean, classify } from "../dist/ingest.js";
-import { appendErrorEntry } from "../dist/db.js";
+import { appendErrorEntry, signed32 } from "../dist/db.js";
 
 const cliPath = join(process.cwd(), "dist", "cli.js");
 const env = { ...process.env, CTXSLIM_DB: join(mkdtempSync(join(tmpdir(), "ctx-")), "t.db") };
@@ -192,4 +192,23 @@ test("handles Ctrl+C by logging captured errors before exiting", () => {
     assert.match(content, /Error: interrupted/);
     assert.match(content, /exit 130/);
   });
+});
+
+test("converts large unsigned exit codes to signed 32-bit for display", () => {
+  assert.equal(signed32(0), 0);
+  assert.equal(signed32(1), 1);
+  assert.equal(signed32(2147483647), 2147483647);
+  assert.equal(signed32(2147483648), -2147483648);
+  assert.equal(signed32(4294963238), -4058);
+  assert.equal(signed32(4294967295), -1);
+});
+
+test("displays signed exit code in .ctx.errors.md", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-signed-"));
+  appendErrorEntry(project, 1, "node broken.js", 4294963238, [
+    { no: 1, text: "Error: price mismatch" },
+  ]);
+  const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.match(content, /exit -4058/);
+  assert.equal(content.includes("exit 4294963238"), false);
 });
