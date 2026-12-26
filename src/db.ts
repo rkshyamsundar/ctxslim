@@ -17,6 +17,18 @@ export function signed32(code: number): number {
   return code > 2147483647 ? code - 4294967296 : code;
 }
 
+// Normalize an error line for dedup: strip leading timestamps/tool prefixes
+// (e.g. "11:13:34 am [vite] "), "Pre-transform error" / "Internal server error"
+// labels, and trailing line:column numbers. Keep file paths and messages so
+// different files or messages stay separate. Stored lines are unchanged.
+export function normalizeError(text: string): string {
+  let t = text.trim();
+  t = t.replace(/^\d{1,2}:\d{2}:\d{2}\s*(am|pm)\s*\[[^\]]+\]\s*/, "");
+  t = t.replace(/^(Pre-transform error|Internal server error):\s*/i, "");
+  t = t.replace(/(:\d+){1,2}\s*$/, "");
+  return t.trim();
+}
+
 function dbPath(): string {
   if (process.env.CTXSLIM_DB) return process.env.CTXSLIM_DB;
   const dir = join(homedir(), ".ctxslim");
@@ -149,9 +161,16 @@ export function summary(db: DatabaseSync, runId: number): string {
   let out = `[ctxslim run ${runId}] ${run.command} (${status}) in ${run.cwd}\n` +
     `${counts.total} lines, ${counts.errors} error lines, ${counts.warnings} warning lines`;
 
-  // The first errors are usually the root cause. GROUP BY removes exact repeats.
-  const top = db.prepare(`SELECT MIN(line_no) AS line_no, text FROM lines
-    WHERE run_id = ? AND level = 'error' GROUP BY text ORDER BY 1 LIMIT 5`).all(runId);
+  // The first errors are usually the root cause. Group by normalized text so
+  // Vite lines that differ only in timestamp/label/line-number collapse into one.
+  const errorRows = db.prepare(`SELECT MIN(line_no) AS line_no, text FROM lines
+    WHERE run_id = ? AND level = 'error' GROUP BY text ORDER BY 1`).all(runId) as any[];
+  const byNorm = new Map<string, { line_no: number; text: string }>();
+  for (const row of errorRows) {
+    const norm = normalizeError(row.text);
+    if (!byNorm.has(norm)) byNorm.set(norm, row);
+  }
+  const top = [...byNorm.values()].sort((a, b) => a.line_no - b.line_no).slice(0, 5);
   if (top.length) out += `\nfirst errors:\n${top.map(show).join("\n")}`;
   const tail = db.prepare(`SELECT line_no, text FROM lines
     WHERE run_id = ? ORDER BY line_no DESC LIMIT 5`).all(runId).reverse();
@@ -208,7 +227,7 @@ export function ignoreErrorLog(project: string): void {
 }
 
 function errorSig(errors: { no: number; text: string }[]): string {
-  return errors.map((e) => e.text).join("\n");
+  return errors.map((e) => normalizeError(e.text)).join("\n");
 }
 
 // Returns true if this error signature hasn't been logged for the project yet,

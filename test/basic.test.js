@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clean, classify } from "../dist/ingest.js";
-import { appendErrorEntry, signed32 } from "../dist/db.js";
+import { appendErrorEntry, normalizeError, signed32 } from "../dist/db.js";
 
 const cliPath = join(process.cwd(), "dist", "cli.js");
 const env = { ...process.env, CTXSLIM_DB: join(mkdtempSync(join(tmpdir(), "ctx-")), "t.db") };
@@ -211,4 +211,65 @@ test("displays signed exit code in .ctx.errors.md", () => {
   const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
   assert.match(content, /exit -4058/);
   assert.equal(content.includes("exit 4294963238"), false);
+});
+
+test("normalizeError strips vite timestamps, labels, and line numbers", () => {
+  const vite = "11:13:34 am [vite] Pre-transform error: /src/App.vue:1:5";
+  assert.equal(normalizeError(vite), "/src/App.vue");
+  const vite2 = "11:13:35 am [vite] Internal server error: /src/main.ts:10:3";
+  assert.equal(normalizeError(vite2), "/src/main.ts");
+  // Same underlying error, different timestamp/label → same normalized form.
+  assert.equal(
+    normalizeError("11:13:34 am [vite] Pre-transform error: /src/App.vue:1:5"),
+    normalizeError("11:13:35 am [vite] Internal server error: /src/App.vue:1:5"),
+  );
+  // Different files or messages stay separate.
+  assert.notEqual(normalizeError("error: /src/A.vue:1:5"), normalizeError("error: /src/B.vue:1:5"));
+  assert.notEqual(normalizeError("Error: price mismatch"), normalizeError("Error: timeout"));
+  // Plain errors are unchanged.
+  assert.equal(normalizeError("Error: price mismatch"), "Error: price mismatch");
+});
+
+test("dedupes the same vite error within one run despite different timestamps", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-vite1-"));
+  const lines = [
+    "11:13:34 am [vite] Pre-transform error: /src/App.vue:1:5",
+    "11:13:34 am [vite] Pre-transform error: /src/App.vue:1:5",
+    "11:13:35 am [vite] Pre-transform error: /src/App.vue:1:5",
+  ];
+  const cli = (input) =>
+    spawnSync(process.execPath, [cliPath, "run", "--", process.execPath, "-e", input], {
+      env, cwd: project, encoding: "utf8",
+    });
+  // Pipe lines so they're treated as program output.
+  cli(`console.error(\`${lines.join("\\n")}\`);process.exit(1)`);
+  const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 1);
+  assert.match(content, /\/src\/App\.vue:1:5 \(line 1\)/);
+});
+
+test("does not add a duplicate .ctx.errors.md entry for a repeat vite run", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-vite2-"));
+  const run = (ts) =>
+    cli(["run", "--", process.execPath, "-e", `console.error("${ts} [vite] Pre-transform error: /src/App.vue:1:5");process.exit(1)`], undefined, project);
+
+  run("11:13:34 am");
+  run("11:13:35 am"); // same error, different timestamp
+  const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 1);
+});
+
+test("a genuinely different vite error adds a new entry", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-vite3-"));
+  const run = (file) =>
+    cli(
+      ["run", "--", process.execPath, "-e", `console.error("11:13:34 am [vite] Pre-transform error: /src/${file}.vue:1:5");process.exit(1)`],
+      undefined,
+      project,
+    );
+
+  run("App");
+  run("Main");
+  const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 2);
 });

@@ -74,8 +74,9 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
         count++;
         if (head.length < SHORT_LOG) head.push(text);
         const level = afterPanic ? "error" : classify(text);
-        if (level === "error" && !seenErrors.has(text)) {
-          seenErrors.add(text);
+        const norm = db.normalizeError(text);
+        if (level === "error" && !seenErrors.has(norm)) {
+          seenErrors.add(norm);
           errors.push({ no: count, text });
         }
         batch.push({ no: count, level, text });
