@@ -47,3 +47,14 @@ test("keeps the exit code and answers MCP calls", () => {
 test("accepts piped input", () => {
   assert.equal(cli([], "a\n\x1b[31merror: x\x1b[0m\n").stdout, "a\nerror: x\n");
 });
+
+test("cs alias runs a command and keeps its exit code", () => {
+  const script = "console.log('cs works');process.exit(7)";
+  const run = cli(["cs", process.execPath, "-e", script]);
+  assert.equal(run.status, 7);
+  assert.match(run.stdout, /cs works/);
+
+  const run2 = cli(["cs", "--", process.execPath, "-e", "console.log('cs dash-dash ok')"]);
+  assert.equal(run2.status, 0);
+  assert.match(run2.stdout, /cs dash-dash ok/);
+});

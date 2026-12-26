@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Keep noisy logs out of your AI agent's context window",
   "type": "module",
-  "bin": { "ctxslim": "dist/cli.js" },
+  "bin": { "ctxslim": "dist/cli.js", "cs": "dist/cli.js" },
   "engines": { "node": ">=22.16" },
   "scripts": {
     "build": "tsc",

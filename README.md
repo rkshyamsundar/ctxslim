@@ -15,9 +15,14 @@ You need Node.js 22.16 or newer (tested on 22.24). No C compiler is needed.
 
     ctxslim run -- npm test       # best: captures stderr and keeps the exit code
     ctxslim run -- node build.js
+    cs npm test                   # `cs` is a short alias for `ctxslim run --`
+    cs -- node build.js           # `--` is optional with `cs`
     npm test 2>&1 | ctxslim         # also works, but the exit code is lost
 
-Logs of 40 lines or fewer are printed in full.
+Logs of 40 lines or fewer are printed in full. Longer logs are stored and summarized;
+when stdout is a terminal the lines print live as they run, otherwise only the summary
+prints. Captured lines are saved as they arrive, so they stay searchable while a
+command is still running and after Ctrl+C.
 
 ## Connect an agent
 On Windows, if an agent can't start `ctxslim`, replace `ctxslim mcp` with

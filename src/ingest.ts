@@ -29,12 +29,35 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
   let batch: db.Line[] = [];
   const head: string[] = [];
   let count = 0;
+  let finished = false;
+  const tty = process.stdout.isTTY;
 
   const save = () => {
     if (batch.length) db.insertLines(conn, runId, batch);
     batch = [];
   };
   const timer = setInterval(save, 1000); // make slow commands visible while running
+
+  const closeRun = (exitCode: number | null) => {
+    if (finished) return;
+    finished = true;
+    clearInterval(timer);
+    save();
+    db.finishRun(conn, runId, exitCode);
+    conn.close();
+  };
+
+  // Ctrl+C / SIGTERM: flush captured lines so they stay searchable afterward.
+  const sigNo: Record<string, number> = { SIGINT: 2, SIGTERM: 15 };
+  const onSignal = (signal: NodeJS.Signals) => {
+    closeRun(128 + (sigNo[signal] ?? 0));
+    process.exit(128 + (sigNo[signal] ?? 0));
+  };
+  const handlers: Record<NodeJS.Signals, () => void> = {} as Record<NodeJS.Signals, () => void>;
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    handlers[sig] = () => onSignal(sig);
+    process.once(sig, handlers[sig]);
+  }
 
   const readers = inputs.map((input) => new Promise<void>((resolve) => {
     let afterPanic = false; // Rust prints the panic message on the next line
@@ -45,19 +68,29 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
         if (head.length < SHORT_LOG) head.push(text);
         batch.push({ no: count, level: afterPanic ? "error" : classify(text), text });
         afterPanic = text.includes(" panicked at ");
+        if (tty) process.stdout.write(text + "\n"); // live echo on a terminal
         if (batch.length >= BATCH) save();
       })
       .on("close", resolve);
   }));
 
-  const [code] = await Promise.all([done, ...readers]);
-  clearInterval(timer);
-  save();
-  db.finishRun(conn, runId, code);
-  // Summarizing a tiny log would only cost the agent an extra call.
-  console.log(count <= SHORT_LOG ? head.join("\n") : db.summary(conn, runId));
-  conn.close();
-  return code;
+  try {
+    const [code] = await Promise.all([done, ...readers]);
+    for (const sig of ["SIGINT", "SIGTERM"] as const) {
+      process.removeListener(sig, handlers[sig]);
+    }
+    clearInterval(timer);
+    save();
+    // On a terminal the lines were already printed live; only print a summary
+    // when output is redirected/piped (matching the previous behaviour).
+    if (!tty) {
+      console.log(count <= SHORT_LOG ? head.join("\n") : db.summary(conn, runId));
+    }
+    closeRun(code);
+    return code;
+  } finally {
+    if (!finished) closeRun(null);
+  }
 }
 
 export async function runPipe(): Promise<void> {
