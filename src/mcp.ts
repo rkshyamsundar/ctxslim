@@ -5,19 +5,20 @@ import * as db from "./db.js";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const runId = { type: "integer", description: "Run number. Default: latest run in this folder." };
+const projectDir = { type: "string", description: "Project folder to search in. Defaults to the MCP server's current folder." };
 
 const TOOLS = [
   {
     name: "get_run_summary",
     description: "Summary of a command run captured by ctxslim: status, counts, first errors, last lines. Call this first.",
-    inputSchema: { type: "object", properties: { run_id: runId } },
+    inputSchema: { type: "object", properties: { run_id: runId, project_dir: projectDir } },
   },
   {
     name: "search_logs",
     description: "Ranked keyword search in a captured log. Returns line numbers and text.",
     inputSchema: {
       type: "object", required: ["query"],
-      properties: { query: { type: "string" }, run_id: runId,
+      properties: { query: { type: "string" }, run_id: runId, project_dir: projectDir,
         limit: { type: "integer", description: "Default 10, max 50." } },
     },
   },
@@ -26,7 +27,7 @@ const TOOLS = [
     description: "Lines around a given line of a captured log, or around the first error if no line is given.",
     inputSchema: {
       type: "object",
-      properties: { line: { type: "integer" }, run_id: runId,
+      properties: { line: { type: "integer" }, run_id: runId, project_dir: projectDir,
         radius: { type: "integer", description: "Lines on each side. Default 10, max 50." } },
     },
   },
@@ -38,7 +39,7 @@ const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min)
 function callTool(name: string, args: any = {}): string {
   const conn = db.open();
   try {
-    const run = db.resolveRun(conn, int(args.run_id));
+    const run = db.resolveRun(conn, int(args.run_id), args.project_dir);
     if (name === "get_run_summary") return db.summary(conn, run);
     if (name === "search_logs") {
       if (typeof args.query !== "string") throw new Error("missing `query`");

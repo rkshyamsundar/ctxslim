@@ -1,8 +1,8 @@
 // Everything that touches SQLite lives here.
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 
 export type Level = "error" | "warn" | "info";
 export interface Line { no: number; level: Level; text: string }
@@ -19,6 +19,18 @@ function dbPath(): string {
   return join(dir, "ctxslim.db");
 }
 
+// A project is the nearest ancestor folder containing a .git directory,
+// or the folder itself when no repo is found.
+export function projectRoot(dir: string): string {
+  let cur = dir;
+  while (true) {
+    if (existsSync(join(cur, ".git"))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) return cur;
+    cur = parent;
+  }
+}
+
 export function open(): DatabaseSync {
   const db = new DatabaseSync(dbPath());
   db.exec(`
@@ -29,6 +41,7 @@ export function open(): DatabaseSync {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       command TEXT NOT NULL,
       cwd TEXT NOT NULL,
+      project TEXT NOT NULL DEFAULT '',
       started_at INTEGER NOT NULL DEFAULT (unixepoch()),
       exit_code INTEGER,
       finished INTEGER NOT NULL DEFAULT 0);
@@ -43,6 +56,11 @@ export function open(): DatabaseSync {
     CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts
       USING fts5(text, content='lines', content_rowid='id');
   `);
+  // Older databases lack the project column; add it so new runs are partitioned.
+  const cols = db.prepare("PRAGMA table_info(runs)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "project")) {
+    db.exec("ALTER TABLE runs ADD COLUMN project TEXT NOT NULL DEFAULT ''");
+  }
   return db;
 }
 
@@ -58,16 +76,21 @@ function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
-export function startRun(db: DatabaseSync, command: string): number {
+export function startRun(db: DatabaseSync, command: string, project: string): number {
   return transaction(db, () => {
-    const id = Number(db.prepare("INSERT INTO runs(command, cwd) VALUES (?, ?)")
-      .run(command, process.cwd()).lastInsertRowid);
-    // Delete old runs so the database doesn't grow forever.
-    const old = id - KEEP_RUNS;
-    db.prepare(`INSERT INTO lines_fts(lines_fts, rowid, text)
-                SELECT 'delete', id, text FROM lines WHERE run_id <= ?`).run(old);
-    db.prepare("DELETE FROM lines WHERE run_id <= ?").run(old);
-    db.prepare("DELETE FROM runs WHERE id <= ?").run(old);
+    const id = Number(db.prepare("INSERT INTO runs(command, cwd, project) VALUES (?, ?, ?)")
+      .run(command, process.cwd(), project).lastInsertRowid);
+    // Keep only the last 50 runs of this project; never touch another project's runs.
+    const removed = db.prepare(`SELECT id FROM runs WHERE project = ?
+      ORDER BY id DESC LIMIT -1 OFFSET ?`).all(project, KEEP_RUNS) as { id: number }[];
+    if (removed.length) {
+      const placeholders = removed.map(() => "?").join(",");
+      const ids = removed.map((r) => r.id);
+      db.prepare(`INSERT INTO lines_fts(lines_fts, rowid, text)
+        SELECT 'delete', id, text FROM lines WHERE run_id IN (${placeholders})`).run(...ids);
+      db.prepare(`DELETE FROM lines WHERE run_id IN (${placeholders})`).run(...ids);
+      db.prepare(`DELETE FROM runs WHERE id IN (${placeholders})`).run(...ids);
+    }
     return id;
   });
 }
@@ -88,11 +111,13 @@ export function finishRun(db: DatabaseSync, runId: number, exitCode: number | nu
   db.prepare("UPDATE runs SET finished = 1, exit_code = ? WHERE id = ?").run(exitCode, runId);
 }
 
-// Use the requested run, else the newest one from this folder, else the newest one.
-export function resolveRun(db: DatabaseSync, requested?: number): number {
+// Resolve a run strictly within one project. A run_id must belong to the project;
+// never fall back to another project. project_dir overrides the MCP server's cwd.
+export function resolveRun(db: DatabaseSync, requested?: number, projectDir?: string): number {
+  const proj = projectDir ? projectRoot(projectDir) : projectRoot(process.cwd());
   const row = requested === undefined
-    ? db.prepare("SELECT id FROM runs ORDER BY (cwd = ?) DESC, id DESC LIMIT 1").get(process.cwd())
-    : db.prepare("SELECT id FROM runs WHERE id = ?").get(requested);
+    ? db.prepare("SELECT id FROM runs WHERE project = ? ORDER BY id DESC LIMIT 1").get(proj)
+    : db.prepare("SELECT id FROM runs WHERE id = ? AND project = ?").get(requested, proj);
   if (!row) throw new Error("no such run; capture one with `ctxslim run -- <command>`");
   return Number(row.id);
 }

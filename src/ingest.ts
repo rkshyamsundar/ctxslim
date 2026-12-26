@@ -26,9 +26,9 @@ export function classify(line: string): db.Level {
   return "info";
 }
 
-async function capture(command: string, inputs: Readable[], done: Promise<number | null>): Promise<number | null> {
+async function capture(command: string, inputs: Readable[], done: Promise<number | null>, project: string): Promise<number | null> {
   const conn = db.open();
-  const runId = db.startRun(conn, command);
+  const runId = db.startRun(conn, command, project);
   let batch: db.Line[] = [];
   const head: string[] = [];
   let count = 0;
@@ -97,7 +97,7 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
 }
 
 export async function runPipe(): Promise<void> {
-  await capture("(piped input)", [process.stdin], Promise.resolve(null));
+  await capture("(piped input)", [process.stdin], Promise.resolve(null), db.projectRoot(process.cwd()));
 }
 
 // cmd.exe needs one string, with quotes around anything containing spaces or symbols.
@@ -122,5 +122,5 @@ export async function runCommand(args: string[]): Promise<number> {
     });
     child.on("close", (code, signal) => resolve(code ?? 128 + (signal ? constants.signals[signal] : 0)));
   });
-  return (await capture(args.join(" "), [child.stdout!, child.stderr!], done)) ?? 1;
+  return (await capture(args.join(" "), [child.stdout!, child.stderr!], done, db.projectRoot(process.cwd()))) ?? 1;
 }

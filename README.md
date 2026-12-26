@@ -67,6 +67,18 @@ Then tell the agent to use it. Add this to `CLAUDE.md` (Claude Code) or `AGENTS.
 - Windows runs commands through `cmd.exe`; this path is untested.
 - With `run`, stdout and stderr are read separately, so their relative order can shift slightly.
 
+## Projects
+
+Runs are stored in the single global database but partitioned by project. A project is the
+nearest ancestor folder containing a `.git` directory, or the current folder when no repo is
+found. The last 50 runs per project are kept; older runs of that project are removed. Runs
+from one project are never visible to another.
+
+The MCP tools only ever read runs from the current project — even when a `run_id` is given,
+a run belonging to a different project is never returned. Use the optional `project_dir`
+argument on any tool to read a different project's runs when the MCP server started in another
+folder.
+
 ## Plan
 - [ ] Week 1: install, run `npm test`, read `cli.ts` and `ingest.ts`; save 5 real noisy logs
 - [ ] Week 2: connect one agent, then the other two; read `db.ts` and `mcp.ts`
