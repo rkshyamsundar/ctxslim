@@ -1,0 +1,13 @@
+{
+  "name": "ctxslim",
+  "version": "0.1.0",
+  "description": "Keep noisy logs out of your AI agent's context window",
+  "type": "module",
+  "bin": { "ctxslim": "dist/cli.js" },
+  "engines": { "node": ">=22.16" },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test test/basic.test.js"
+  },
+  "devDependencies": { "typescript": "5.9.3", "@types/node": "22.20.8" }
+}
