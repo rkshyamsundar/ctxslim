@@ -9,7 +9,10 @@ sent to its AI provider.
 
 ## Install
 
-You need Node.js 22.16 or newer. No C compiler is needed.
+You need Node.js 22.16 or newer and Git. No C compiler is needed.
+Choose one of these two ways.
+
+### Option 1: Do it yourself
 
 ```bash
 git clone <your repo URL>
@@ -17,6 +20,26 @@ cd ctxslim
 npm install
 npm test
 npm install -g .
+```
+
+Then follow [Connect an agent](#connect-an-agent).
+
+### Option 2: Let your coding agent do it
+
+Paste this into your coding agent:
+
+```text
+Install CtxSlim from https://github.com/rkshyamsundar/ctxslim.git.
+1. Check that Git and Node.js 22.16 or newer are installed. If not, tell me and stop.
+2. Clone the repo into a folder I choose, and keep it there.
+3. Read package.json and README.md, then run npm install and npm test.
+4. If the tests pass, ask me before running npm install -g .
+5. Check for a conflicting `cs` command before installing.
+6. Ask me before editing any agent config, then connect the MCP server using
+   the README.
+7. Add the usage instruction to AGENTS.md or CLAUDE.md in the project I name.
+8. Tell me to restart the agent, and list anything you could not test.
+Do not change CtxSlim's source code.
 ```
 
 ## Use
