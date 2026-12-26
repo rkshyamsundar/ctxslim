@@ -48,8 +48,11 @@ On Windows, if an agent can't start `ctxslim`, replace `ctxslim mcp` with
 Then tell the agent to use it. Add this to `CLAUDE.md` (Claude Code) or `AGENTS.md`
 (Codex, OpenCode):
 
-    Run builds and tests as `ctxslim run -- <command>`. To inspect a failure, use the
-    ctxslim tools (get_run_summary, search_logs, get_error_window) instead of rerunning.
+    Run builds and tests as `ctxslim run -- <command>` (or the short `cs <command>`).
+    To inspect a failure, use the ctxslim tools (get_run_summary, search_logs,
+    get_error_window) instead of rerunning. After fixing an error, fill in its
+    Cause and Fix in `.ctx.errors.md` at the project root so the next run doesn't
+    repeat the investigation.
 
 ## Tools
 | Tool | What it returns |
@@ -62,6 +65,10 @@ Then tell the agent to use it. Add this to `CLAUDE.md` (Claude Code) or `AGENTS.
 - Data is in `~/.ctxslim/ctxslim.db` (override with `CTXSLIM_DB`). The last 50 runs are kept.
 - Logs can contain secrets, and they are stored as plain text.
 - Error tagging is a simple keyword heuristic and will miss some formats.
+- Each project root gets a `.ctx.errors.md` log after failing runs (never on success,
+  never duplicated for the same errors). It is append-only and ignored via
+  `.git/info/exclude` in Git repos so secrets aren't committed. Fill in the empty
+  `Cause:` and `Fix:` fields after you resolve an error.
 - If an agent's sandbox blocks writing to your home folder, allow that folder, or set
   `CTXSLIM_DB` to a path inside the project for both the shell and the MCP server.
 - Windows runs commands through `cmd.exe`; this path is untested.

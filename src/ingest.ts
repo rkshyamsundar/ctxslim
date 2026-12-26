@@ -34,6 +34,8 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
   let count = 0;
   let finished = false;
   const tty = process.stdout.isTTY;
+  const errors: { no: number; text: string }[] = [];
+  const seenErrors = new Set<string>();
 
   const save = () => {
     if (batch.length) db.insertLines(conn, runId, batch);
@@ -48,6 +50,8 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
     save();
     db.finishRun(conn, runId, exitCode);
     conn.close();
+    // Log errors / non-zero exits to the per-project error log. Never throws.
+    db.appendErrorEntry(project, runId, command, exitCode, errors);
   };
 
   // Ctrl+C / SIGTERM: flush captured lines so they stay searchable afterward.
@@ -69,7 +73,12 @@ async function capture(command: string, inputs: Readable[], done: Promise<number
         const text = clean(raw);
         count++;
         if (head.length < SHORT_LOG) head.push(text);
-        batch.push({ no: count, level: afterPanic ? "error" : classify(text), text });
+        const level = afterPanic ? "error" : classify(text);
+        if (level === "error" && !seenErrors.has(text)) {
+          seenErrors.add(text);
+          errors.push({ no: count, text });
+        }
+        batch.push({ no: count, level, text });
         afterPanic = text.includes(" panicked at ");
         if (tty) process.stdout.write(text + "\n"); // live echo on a terminal
         if (batch.length >= BATCH) save();

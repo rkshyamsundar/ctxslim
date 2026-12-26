@@ -1,6 +1,6 @@
 // Everything that touches SQLite lives here.
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -26,7 +26,7 @@ export function projectRoot(dir: string): string {
   while (true) {
     if (existsSync(join(cur, ".git"))) return cur;
     const parent = dirname(cur);
-    if (parent === cur) return cur;
+    if (parent === cur) return dir; // no repo found anywhere above → use the start folder
     cur = parent;
   }
 }
@@ -55,6 +55,9 @@ export function open(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS lines_by_level ON lines(run_id, level, line_no);
     CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts
       USING fts5(text, content='lines', content_rowid='id');
+    CREATE TABLE IF NOT EXISTS error_log(
+      project TEXT PRIMARY KEY,
+      sig TEXT NOT NULL);
   `);
   // Older databases lack the project column; add it so new runs are partitioned.
   const cols = db.prepare("PRAGMA table_info(runs)").all() as { name: string }[];
@@ -173,3 +176,102 @@ export function errorWindow(db: DatabaseSync, runId: number, line: number | unde
     WHERE run_id = ? AND line_no BETWEEN ? AND ? ORDER BY line_no`).all(runId, center - radius, center + radius);
   return `run ${runId}, around line ${center}:\n${rows.map(show).join("\n")}`;
 }
+
+// Path of the per-project error log: <project>/.ctx.errors.md
+export function errorLogPath(project: string): string {
+  return join(project, ".ctx.errors.md");
+}
+
+// Add .ctx.errors.md to .git/info/exclude so secrets never get committed.
+export function ignoreErrorLog(project: string): void {
+  const gitDir = join(project, ".git");
+  if (!existsSync(gitDir)) return;
+  const infoDir = join(gitDir, "info");
+  mkdirSync(infoDir, { recursive: true });
+  const exclude = join(infoDir, "exclude");
+  const line = ".ctx.errors.md\n";
+  try {
+    const content = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+    if (!content.includes(".ctx.errors.md")) {
+      appendFileSync(exclude, line);
+    }
+  } catch {
+    // Best effort; never fail a run over an ignore-file problem.
+  }
+}
+
+function errorSig(errors: { no: number; text: string }[]): string {
+  return errors.map((e) => e.text).join("\n");
+}
+
+// Returns true if this error signature hasn't been logged for the project yet,
+// and records the signature so a repeat won't log again.
+export function shouldLogError(
+  conn: DatabaseSync,
+  project: string,
+  errors: { no: number; text: string }[],
+): boolean {
+  const sig = errorSig(errors);
+  const row = conn
+    .prepare("SELECT sig FROM error_log WHERE project = ?")
+    .get(project) as { sig: string } | undefined;
+  if (!row) return true;
+  return row.sig !== sig;
+}
+
+export function recordErrorLog(
+  conn: DatabaseSync,
+  project: string,
+  errors: { no: number; text: string }[],
+): void {
+  const sig = errorSig(errors);
+  conn.prepare(
+    `INSERT INTO error_log(project, sig) VALUES (?, ?)
+     ON CONFLICT(project) DO UPDATE SET sig = excluded.sig`,
+  ).run(project, sig);
+}
+
+// Append an error entry for a finished run. Never throws: a write failure must
+// not change the command's exit code. Creates the file on the first run only.
+export function appendErrorEntry(
+  project: string,
+  runId: number,
+  command: string,
+  exitCode: number | null,
+  errors: { no: number; text: string }[],
+): void {
+  // Skip successful runs: no errors and a zero exit code.
+  if (errors.length === 0 && exitCode === 0) return;
+  ignoreErrorLog(project);
+  const conn = open();
+  try {
+    if (!shouldLogError(conn, project, errors)) return;
+
+    const now = new Date()
+      .toISOString()
+      .replace(/T/, " ")
+      .replace(/\..*/, "");
+    const lines = [
+      `## ${now} — run ${runId} — exit ${exitCode === null ? "?" : exitCode}`,
+      `Command: \`${command}\``,
+      "",
+      ...errors.slice(0, 5).map((e) => `- ${e.text} (line ${e.no})`),
+      "",
+      "Cause:",
+      "",
+      "Fix:",
+      "",
+      "---",
+      "",
+    ];
+    try {
+      appendFileSync(errorLogPath(project), lines.join("\n") + "\n");
+      recordErrorLog(conn, project, errors);
+    } catch {
+      // Never let a log-write problem change the command's exit code.
+    }
+  } finally {
+    conn.close();
+  }
+}
+

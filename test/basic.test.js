@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clean, classify } from "../dist/ingest.js";
+import { appendErrorEntry } from "../dist/db.js";
 
 const cliPath = join(process.cwd(), "dist", "cli.js");
 const env = { ...process.env, CTXSLIM_DB: join(mkdtempSync(join(tmpdir(), "ctx-")), "t.db") };
@@ -112,4 +113,83 @@ test("project_dir reads a remote project's runs from any cwd", () => {
 
   const found = mcpOne("get_run_summary", { project_dir: gitDir }).result.content[0].text;
   assert.match(found, /remote project run/);
+});
+
+test("creates .ctx.errors.md only on failing runs and skips successes", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-err1-"));
+  mkdirSync(join(project, ".git"), { recursive: true });
+  const run = (script) =>
+    cli(["run", "--", process.execPath, "-e", script], undefined, project);
+
+  run("console.log('ok')");
+  assert.equal(existsSync(join(project, ".ctx.errors.md")), false);
+
+  run("console.error('Error: first');process.exit(1)");
+  assert.equal(existsSync(join(project, ".ctx.errors.md")), true);
+  let content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 1);
+  assert.match(content, /run \d+ — exit 1/);
+  assert.match(content, /Error: first \(line 1\)/);
+  assert.match(content, /Cause:\n\nFix:/);
+
+  run("console.log('ok again')"); // successful run is skipped
+  content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 1);
+});
+
+test("does not log duplicate errors", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-err2-"));
+  const run = (script) =>
+    cli(["run", "--", process.execPath, "-e", script], undefined, project);
+
+  run("console.error('Error: dup');process.exit(1)");
+  run("console.error('Error: dup');process.exit(1)");
+  let content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 1);
+
+  run("console.error('Error: other');process.exit(1)");
+  content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.equal((content.match(/## /g) || []).length, 2);
+});
+
+test("ignores .ctx.errors.md via .git/info/exclude in repos", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-err3-"));
+  mkdirSync(join(project, ".git"), { recursive: true });
+  cli(
+    ["run", "--", process.execPath, "-e", "console.error('Error: ignore me');process.exit(1)"],
+    undefined,
+    project,
+  );
+  const exclude = readFileSync(join(project, ".git", "info", "exclude"), "utf8");
+  assert.match(exclude, /\.ctx\.errors\.md/);
+});
+
+test("logs errors from an interrupted run (exit unknown)", () => {
+  const project = mkdtempSync(join(tmpdir(), "ctx-err-int-"));
+  appendErrorEntry(project, 9, "node dev.js", null, [
+    { no: 3, text: "Error: dev server crashed" },
+  ]);
+  const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+  assert.match(content, /run 9 — exit \?/);
+  assert.match(content, /Command: `node dev.js`/);
+  assert.match(content, /Error: dev server crashed \(line 3\)/);
+  assert.match(content, /Cause:\n\nFix:/);
+});
+
+test("handles Ctrl+C by logging captured errors before exiting", () => {
+  if (process.platform === "win32") return; // Windows doesn't deliver SIGINT to node children
+  const project = mkdtempSync(join(tmpdir(), "ctx-err-sig-"));
+  const script = "console.error('Error: interrupted');setInterval(() => {}, 1000)";
+  const child = spawn(
+    process.execPath,
+    [cliPath, "run", "--", process.execPath, "-e", script],
+    { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const exited = new Promise((r) => child.once("exit", r));
+  setTimeout(() => child.kill("SIGINT"), 250);
+  return exited.then(() => {
+    const content = readFileSync(join(project, ".ctx.errors.md"), "utf8");
+    assert.match(content, /Error: interrupted/);
+    assert.match(content, /exit 130/);
+  });
 });
