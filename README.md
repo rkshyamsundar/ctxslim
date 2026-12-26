@@ -15,7 +15,7 @@ Choose one of these two ways.
 ### Option 1: Do it yourself
 
 ```bash
-git clone <your repo URL>
+git clone https://github.com/rkshyamsundar/ctxslim.git
 cd ctxslim
 npm install
 npm test
