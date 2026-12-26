@@ -16,8 +16,11 @@ export function clean(raw: string): string {
 }
 
 export function classify(line: string): db.Level {
-  const l = line.trimStart().toLowerCase();
-  if (/^(error|npm err|fatal|fail |failed|traceback|✕|✗|●)/.test(l) ||
+  const t = line.trimStart();
+  const l = t.toLowerCase();
+  // Pytest assertion detail lines start with a capital E followed by spaces.
+  if (/^E   /.test(t) ||
+      /^(error|npm err|fatal|fail |failed|traceback|✕|✗|●)/.test(l) ||
       /error:|error\[|error ts| panicked at |\.\.\. failed$|not recognized as an internal or external command/.test(l)) return "error";
   if (/^(warn|npm warn)|warning:/.test(l)) return "warn";
   return "info";
