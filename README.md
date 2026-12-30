@@ -52,7 +52,7 @@ Then follow **Connect an Agent** below.
 Paste this prompt into your coding agent:
 
 ```text
-Install CtxSlim from https://github.com/rkshyamsundar/ctxslim.git.
+Install CtxSlim from https://github.com/rkshyamsundar/ctxslim.git. 
 1. Check that Git and Node.js 22.16 or newer are installed. If not, tell me and stop.
 2. Clone the repo into a folder I choose, and keep it there.
 3. Read package.json and README.md, then run npm install and npm test.
