@@ -91,7 +91,7 @@ Add this to `opencode.json`:
 
 ```json
 {
-  "$schema": "[https://opencode.ai/config.json](https://opencode.ai/config.json)",
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "ctxslim": {
       "type": "local",
